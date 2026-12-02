@@ -33,7 +33,6 @@
 
 /* Phase 5 — GEM Buffer + Ring Buffer includes */
 #include "MyIntelGEMBuffer.hpp"
-#include "MyIntelVCS.h"
 
 /* 2.0.224: early-boot progress marker. Written to NVRAM + IOLog at every
  * startup phase so a hard-locked boot (myintelfb=1, hangs before logd)
@@ -44,7 +43,6 @@ extern void mygpuProgress(const char *tag);
 /* Forward declaration for ring struct — full definition in MyIntelRing.hpp */
 struct MyIntelRing;
 struct MyIntelRingCallbacks;
-class MyIntelVCSClient;
 
 #pragma mark - Constants & Register Offsets
 
@@ -90,8 +88,7 @@ enum {
  * VCS0 = 0x12000 VCS0 = 0x1c0000 ← !
  * BCS0 = 0x22000 BCS0 = 0x22000 ()
  * VECS0 = 0x1a000 VECS0 = 0x1c8000 ← !
- * VCS1 = N/A () VCS1 = 0x1d0000 (BSD3 slot)
- *    VCS2 = N/A                       VCS2 = —
+ *  *    VCS2 = N/A                       VCS2 = —
  *    CCS0 = N/A                       CCS0 = 0x1a000
  *
  * : intel_engine_cs.c __engine_mmio_base()
@@ -101,9 +98,6 @@ enum {
 #define RCS0_BASE_REAL 0x02000 /* Render — RENDER_RING_BASE=0x2000 on ALL gens incl Gen12 (i915_reg.h; mmio_bases entry graphics_ver=1). Was wrongly 0x2200 (DKL PHY reg, not an engine). */
 #define RCS0_BASE_FAKE      0x02000
 
-#define VCS0_BASE_REAL 0x1C0000 /* Video Decode Gen12+ () */
-#define VCS0_BASE_FAKE 0x12000 /* Coffee Lake () */
-#define VCS2_BASE_REAL 0x1D0000 /* Second enumerated RPL-U VDBOX (i915 VCS2) */
 
 #define BCS0_BASE_REAL 0x22000 /* Blitter — */
 #define BCS0_BASE_FAKE      0x22000
@@ -346,11 +340,8 @@ enum {
 
 #define GEN11_GT_INTR_DW0   0x44074    /* GT Interrupt DW0 (shared) */
 #define GEN11_RENDER_COPY_INTR_ENABLE 0x190030
-#define GEN11_VCS_VECS_INTR_ENABLE     0x190034
 #define GEN11_RCS0_RSVD_INTR_MASK      0x190090
 #define GEN11_BCS_RSVD_INTR_MASK       0x1900A0
-#define GEN11_VCS0_VCS1_INTR_MASK      0x1900A8
-#define GEN11_VCS2_VCS3_INTR_MASK      0x1900AC
 #define GEN11_VECS0_VECS1_INTR_MASK    0x1900D0
 #define GEN11_GFX_MSTR_IRQ            0x190010
 
@@ -653,9 +644,7 @@ class MyIntelGPU : public IOService {
     friend class MyIntelFramebuffer;
     friend class MyIntelAccelClient;
     friend class MyIntelAccelerator;
-    /* v3.3.4: VCS client walks provider rings + canary-guarded engine lock */
-    friend class MyIntelVCSClient;
-
+        friend 
 public:
 
     inline uint32_t getFwGgttOffset() const { return fwGgttOffset; }
@@ -1239,15 +1228,9 @@ public:
 
     MyIntelRing *getRingRCS(void) const { return fRingRCS; }
     MyIntelRing *getRingBCS(void) const { return fRingBCS; }
-    MyIntelRing *getVCSRing(void) const { return fRingVCS; }
-    MyIntelRing *getVCS2Ring(void) const { return fRingVCS2; }
-    /* 2.0.255: drop all queued-but-dead batches after an engine reset
-     * (takes fEngineLock internally; call with no lock held). */
-    void vcsFlushPendingQueue(void);
     MyIntelRingCallbacks *getRingCallbacks(void) const { return fRingCallbacks; }
     volatile uint8_t *getApertureVA(void) const { return fApertureVA; }
 
-    /* Phase 9 — GEM user-space accessors (VCS client buffer allocation, kext side) */
     uint32_t *getGsm(void) const { return (uint32_t *)fGsm; }
     uint64_t getApertureSize(void) const { return fApertureSize; }
     uint32_t getGttTotal(void) const { return fGttTotal; }
@@ -1445,8 +1428,6 @@ private:
     /* Ring Buffer Engines */
     MyIntelRing              *fRingRCS;           /*!< Render Command Streamer ring */
     MyIntelRing              *fRingBCS;           /*!< Blitter Command Streamer ring */
-    MyIntelRing              *fRingVCS;           /*!< Video Command Streamer ring (VCS0) */
-    MyIntelRing              *fRingVCS2;          /*!< Second enumerated VDBOX ring (VCS2) */
 
     /* Ring Callbacks — struct for ringCreate/Submit */
     MyIntelRingCallbacks     *fRingCallbacks;     /*!< Dynamically allocated callbacks */
@@ -1455,8 +1436,6 @@ private:
      *  (Phase 5: just track RCS + BCS ring buffers) */
     MyIntelGEMBuffer         *fGemRingRCS;        /*!< GEM buffer for RCS ring */
     MyIntelGEMBuffer         *fGemRingBCS;        /*!< GEM buffer for BCS ring */
-    MyIntelGEMBuffer         *fGemRingVCS;        /*!< GEM buffer for VCS ring */
-    MyIntelGEMBuffer         *fGemRingVCS2;       /*!< GEM buffer for VCS2 ring */
 
     /* Phase 5 init state */
     bool                      fAccelInitialized;  /*!< true after initHardwareAcceleration() */
@@ -1468,7 +1447,7 @@ private:
      * v3.3.4: the lock is NEVER freed during the kext lifetime (stop()/
      * free() only NULL-log it) — a freed lock re-enters the zone and a
      * concurrently-walking IRQ/client thread can read a recycled (garbage)
-     * pointer → GPF (panic: kickCommandSet2 / vcsFlushPendingQueue,
+     * pointer → GPF (panic: kickCommandSet2 / 
      * fEngineLock=0xffff01aa…). Canaries + canonical-address check let
      * getEngineLock() detect corruption and fail safe with NULL. */
      uint32_t                  fEngineLockCanaryBefore;  /*!< MYINTEL_ENGINE_LOCK_MAGIC_BEFORE */

@@ -1,10 +1,12 @@
 #!/bin/zsh
 set -u
 
-REPORT="/Users/ppbk/Desktop/MyIntelGPU_HeavyStress_$(date +%Y%m%d_%H%M%S).txt"
-REPO="/Users/ppbk/Documents/GitHub/IntelReviveGPU-Gen-10-12-on-Hackintosh"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPORT="$HOME/Desktop/MyIntelGPU_HeavyStress_$(date +%Y%m%d_%H%M%S).txt"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO="$(cd "$SCRIPT_DIR/.." && pwd)"
 DECODE_BIN="$REPO/build/myintel-decode/myintel-decode"
-FFMPEG_BIN="/Users/ppbk/Documents/untitled folder/src/VCSMediaHarness/ffmpeg"
+FFMPEG_BIN="${FFMPEG_BIN:-$(command -v ffmpeg || true)}"
 BCS_BIN="$REPO/build/bcs_stress"
 WORK_DIR="/tmp/myintel_heavy_stress_$$"
 

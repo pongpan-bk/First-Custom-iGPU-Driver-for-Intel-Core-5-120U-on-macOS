@@ -88,13 +88,14 @@ LDFLAGS = -flto \
           -Xlinker $(CURDIR)/exported_symbols.txt
 
 # ใช้รายการไฟล์ที่มีอยู่จริงแล้วให้ -flto + -dead_strip ตัดฟังก์ชันที่ไม่มีใครเรียกออกอัตโนมัติ
-ALL_CANDIDATES = MyIntelGPU.cpp IntelFramebuffer.cpp MyIntelFramebuffer.cpp \
-                 MyIntelAccelerator.cpp MyIntelMedia.cpp \
-                 MyIntelRing.cpp MyIntelGEMBuffer.cpp MyIntelGPUClient.cpp \
-                 MyIntelVCSCommand.cpp MyIntelVCSClient.cpp \
-                 MyIntelEDIDParser.cpp
+SRC_DIR := src
+ALL_CANDIDATES = $(SRC_DIR)/MyIntelGPU.cpp $(SRC_DIR)/IntelFramebuffer.cpp $(SRC_DIR)/MyIntelFramebuffer.cpp \
+                 $(SRC_DIR)/MyIntelAccelerator.cpp \
+                 $(SRC_DIR)/MyIntelRing.cpp $(SRC_DIR)/MyIntelGEMBuffer.cpp $(SRC_DIR)/MyIntelGPUClient.cpp \
+                 $(SRC_DIR)/MyIntelEDIDParser.cpp
 SRC := $(wildcard $(ALL_CANDIDATES))
-OBJ := $(SRC:.cpp=.o)
+OBJ := $(notdir $(SRC:.cpp=.o))
+vpath %.cpp $(SRC_DIR)
 
 .PHONY: all clean version FORCE
 .DEFAULT_GOAL := all

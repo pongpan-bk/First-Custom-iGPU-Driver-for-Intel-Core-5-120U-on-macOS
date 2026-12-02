@@ -732,19 +732,10 @@ VCS_BIN="$WORK_DIR/vcs_test_harness"
 VD_SH="${REPO_DIR:-}/tools/verify-decode.sh"
 
 {
-    echo "=== [9A] harness link check (test_submit_vcs.m + MyIntelVCSCommand.cpp) ==="
-    if [ -z "$REPO_DIR" ] || [ ! -f "$REPO_DIR/test_submit_vcs.m" ]; then
-        echo "SKIP: test_submit_vcs.m not found"
-    elif xcrun clang -O2 -fobjc-arc -framework Foundation -framework IOKit \
-            -I"$REPO_DIR" -I"$REPO_DIR/VCSMediaHarness" \
-            "$REPO_DIR/test_submit_vcs.m" "$REPO_DIR/MyIntelVCSCommand.cpp" \
-            -o "$VCS_BIN" 2>&1; then
-        echo "build: OK ($(stat -f%z "$VCS_BIN") bytes)"
-    else
-        echo "build: FAILED"
-    fi
-    echo ""
-    echo "=== [9B] canonical H.264 golden gate (tools/verify-decode.sh) ==="
+    echo "=== [9A] VCS harness check ==="
+echo "SKIP: VCS/media stack removed from thin-bridge core"
+
+echo "=== [9B] canonical H.264 golden gate (tools/verify-decode.sh) ==="
     if [ -f "$VD_SH" ]; then
         echo "script mode: $(stat -f%Lp "$VD_SH")  (invoking via /bin/sh)"
         OUT="$WORK_DIR/verify" /bin/sh "$VD_SH" 2>&1 | tail -n 16
@@ -754,7 +745,6 @@ VD_SH="${REPO_DIR:-}/tools/verify-decode.sh"
     fi
     echo ""
     echo "=== [9C] note on the raw harness dump ==="
-    echo "test_submit_vcs.m dumps the surface without the myintel-decode detile walk;"
     echo "its md5 is NOT a bit-exactness oracle. Use verify-decode.sh for the verdict."
 } >> "$BODY_TMP" 2>&1
 
@@ -766,7 +756,6 @@ if [ "${VD_RC:-x}" = "0" ] && [ "${VD_PASS:-0}" -ge 2 ]; then
         SC_15_VCS="PASS (frame0 + 30f bit-exact via verify-decode.sh; harness links)"
     else
         SC_15_VCS="WARN (decode bit-exact แต่ harness link ไม่ผ่าน — ดูหัวข้อ 09A)"
-        add_fix "harness ต้อง link คู่กับ MyIntelVCSCommand.cpp และ -I\$REPO -I\$REPO/VCSMediaHarness"
     fi
 elif [ -f "$VD_SH" ]; then
     SC_15_VCS="FAIL (verify-decode.sh ไม่ผ่าน: rc=${VD_RC:-unknown}, PASS lines=${VD_PASS:-0})"

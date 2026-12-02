@@ -55,7 +55,7 @@ sec_header "PART 2" "KEXT RESIDENCY, DEPLOYMENT PARITY & ANTI-MISMATCH GUARD"
 # ==============================================================================
 KEXT_DIR="/Library/Extensions/MyIntelGPU.kext"
 KEXT_PLIST="$KEXT_DIR/Contents/Info.plist"
-SRC_REPO="/Users/ppbk/Documents/GitHub/IntelReviveGPU-Gen-10-12-on-Hackintosh"
+SRC_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 if [ -d "$KEXT_DIR" ]; then
     INST_VER=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$KEXT_PLIST" 2>/dev/null || echo "0.0.0")

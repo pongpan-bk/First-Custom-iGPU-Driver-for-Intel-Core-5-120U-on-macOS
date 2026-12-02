@@ -4,7 +4,8 @@
 # ============================================================================
 set -uo pipefail
 
-SRC="/Users/ppbk/Documents/GitHub/IntelReviveGPU-Gen-10-12-on-Hackintosh"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+SRC="$(cd "$SCRIPT_DIR/.." && pwd)"
 PLIST="$SRC/MyIntelGPU.kext/Contents/Info.plist"
 
 echo "============================================"

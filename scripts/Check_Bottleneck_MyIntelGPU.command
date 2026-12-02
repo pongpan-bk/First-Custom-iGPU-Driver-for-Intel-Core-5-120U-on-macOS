@@ -2,7 +2,7 @@
 import os, sys, re, time, shutil, hashlib, subprocess, statistics
 from datetime import datetime
 
-REPO = "/Users/ppbk/Documents/GitHub/IntelReviveGPU-Gen-10-12-on-Hackintosh"
+REPO = "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPORT_PATH = os.path.expanduser("~/Desktop/Bottleneck_Report_MyIntelGPU.text")
 TMP_DIR = "/tmp/myintel_bn_test"
 os.makedirs(TMP_DIR, exist_ok=True)
@@ -28,7 +28,7 @@ def find_ffmpeg():
     for cand in [shutil.which("ffmpeg"), "/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"]:
         if cand and os.path.isfile(cand) and os.access(cand, os.X_OK):
             return cand
-    for root_base in ["/Volumes/DATA", "/Users/ppbk", "/Volumes"]:
+    for root_base in [os.path.expanduser("~"), "/Volumes/DATA", "/Volumes"]:
         if not os.path.exists(root_base):
             continue
         for root, dirs, files in os.walk(root_base):
