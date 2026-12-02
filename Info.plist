@@ -20,6 +20,14 @@
 	<string>????</string>
 	<key>CFBundleVersion</key>
 	<string>5.0.377</string>
+	<key>GPUCompanionBundles</key>
+	<array>
+		<string>AppleIntelICLGraphicsGLDriver.bundle</string>
+		<string>AppleIntelICLGraphicsMTLDriver.bundle</string>
+		<string>AppleIntelICLGraphicsVADriver.bundle</string>
+		<string>AppleIntelICLGraphicsVAME.bundle</string>
+		<string>MyIntelGPUMTLDriver.bundle</string>
+	</array>
 	<key>IOKitPersonalities</key>
 	<dict>
 		<key>Gen7</key>
@@ -125,6 +133,32 @@
 			</dict>
 			<key>IOClass</key>
 			<string>MyIntelGPU</string>
+			<key>IODVDBundleName</key>
+			<string>AppleIntelICLGraphicsVADriver</string>
+			<key>IOGLBundleName</key>
+			<string>AppleIntelICLGraphicsGLDriver</string>
+			<key>IOGVABGRAEnc</key>
+			<string>Gen11</string>
+			<key>IOGVACodec</key>
+			<string>Gen11</string>
+			<key>IOGVAH264EncodeCapabilities</key>
+			<dict>
+				<key>VTQualityRating</key>
+				<integer>50</integer>
+				<key>VTRating</key>
+				<integer>400</integer>
+			</dict>
+			<key>IOGVAHEVCDecode</key>
+			<string>2</string>
+			<key>IOGVAHEVCDecodeCapabilities</key>
+			<dict>
+				<key>VTPerProfileDetails</key>
+				<dict>
+					<key>1</key>
+					<dict>
+						<key>VTMaxDecodeLevel</key>
+						<integer>186</integer>
+					</dict>
 					<key>2</key>
 					<dict>
 						<key>VTMaxDecodeLevel</key>
@@ -143,6 +177,17 @@
 					<integer>3</integer>
 				</array>
 			</dict>
+			<key>IOGVAHEVCEncode</key>
+			<string>2</string>
+			<key>IOGVAHEVCEncodeCapabilities</key>
+			<dict>
+				<key>VTPerProfileDetails</key>
+				<dict>
+					<key>1</key>
+					<dict>
+						<key>VTMaxEncodeLevel</key>
+						<integer>183</integer>
+					</dict>
 					<key>2</key>
 					<dict>
 						<key>VTMaxEncodeLevel</key>
@@ -169,6 +214,8 @@
 			<integer>20000</integer>
 			<key>IOProviderClass</key>
 			<string>IOPCIDevice</string>
+			<key>IOVABundleName</key>
+			<string>AppleIntelICLLPGraphicsVAME</string>
 			<key>IOVARendererID</key>
 			<integer>17301632</integer>
 			<key>model</key>

@@ -1,16 +1,3 @@
-# Build outputs
 *.o
-*.kext/
-MyIntelGPUMTLDriver.bundle/
-
-# macOS
+MyIntelGPU.kext/
 .DS_Store
-
-# Local test/report artifacts
-*_FullCheck_*.text
-*_HeavyStress_*.txt
-*_MasterForensic_*.text
-Bottleneck_Report_*.text
-
-# Local agent state
-.omo/
