@@ -1,14 +1,26 @@
-name: Build MyIntelGPU Thin Bridge
+name: Build MyIntelGPU Release
 
 on:
   push:
     branches: [ main ]
+    tags: [ 'v*' ]
   pull_request:
     branches: [ main ]
   workflow_dispatch:
+    inputs:
+      create_release:
+        description: 'สร้างหน้า GitHub Release พร้อมแนบไฟล์ Kext'
+        required: true
+        default: true
+        type: boolean
+      release_tag:
+        description: 'ระบุชื่อเวอร์ชัน Release (เช่น v1.0.0-native)'
+        required: true
+        default: 'v1.0.0-native'
+        type: string
 
 permissions:
-  contents: read
+  contents: write
 
 env:
   KEXT_NAME: MyIntelGPU
@@ -17,7 +29,7 @@ env:
 
 jobs:
   build:
-    name: Build Thin Bridge Kext (x86_64)
+    name: Build Release Kext (x86_64)
     runs-on: macos-15-intel
 
     steps:
@@ -41,7 +53,7 @@ jobs:
           tr -d '\r' < exported_symbols.txt > exported_symbols.tmp && mv exported_symbols.tmp exported_symbols.txt
         fi
 
-    - name: Build Thin Bridge Kext
+    - name: Build Release Kext
       run: |
         set -euo pipefail
         rm -rf "$KEXT_NAME.kext" build/thin-objs ./*.o MyIntelGPUVersion.h
@@ -61,30 +73,41 @@ jobs:
           exit 1
         fi
         SIZE=$(stat -f%z "$BIN")
-        echo "✅ Thin Kext binary size: ${SIZE} bytes (limit: ${MAX_BINARY_BYTES})"
+        echo "Release Kext binary size: ${SIZE} bytes (limit: ${MAX_BINARY_BYTES})"
         test "$SIZE" -le "$MAX_BINARY_BYTES"
         codesign -fs - --deep "${KEXT_NAME}.kext"
 
-    - name: Package Kext
+    - name: Package Release Kext
       run: |
-        rm -f "${KEXT_NAME}-thin-kext.zip"
-        ditto -c -k --sequesterRsrc --keepParent "${KEXT_NAME}.kext" "${KEXT_NAME}-thin-kext.zip"
+        rm -f "${KEXT_NAME}-Release.zip" "${KEXT_NAME}-Release.zip.sha256"
+        ditto -c -k --sequesterRsrc --keepParent "${KEXT_NAME}.kext" "${KEXT_NAME}-Release.zip"
+        shasum -a 256 "${KEXT_NAME}-Release.zip" > "${KEXT_NAME}-Release.zip.sha256"
 
-    - name: Upload Kext Artifact
+    - name: Upload Artifact
       uses: actions/upload-artifact@v4
       with:
-        name: MyIntelGPU-thin-kext
-        path: MyIntelGPU-thin-kext.zip
+        name: MyIntelGPU-Release
+        path: |
+          MyIntelGPU-Release.zip
+          MyIntelGPU-Release.zip.sha256
         retention-days: 14
 
-    - name: Show Build Log on Summary Page
-      if: always()
+    - name: Publish to GitHub Releases
+      if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_release == true)
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
-        if [ -f /tmp/build.log ]; then
-          {
-            echo "## Build Output"
-            echo '```text'
-            tail -n 80 /tmp/build.log
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+        set -euo pipefail
+        if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+          TAG="${GITHUB_REF#refs/tags/}"
+        else
+          TAG="${{ inputs.release_tag }}"
+        fi
+        if gh release view "$TAG" >/dev/null 2>&1; then
+          gh release upload "$TAG" "${KEXT_NAME}-Release.zip" "${KEXT_NAME}-Release.zip.sha256" --clobber
+        else
+          gh release create "$TAG" "${KEXT_NAME}-Release.zip" "${KEXT_NAME}-Release.zip.sha256" \
+            --target "${GITHUB_SHA}" \
+            --title "MyIntelGPU ${TAG} (Native Release)" \
+            --generate-notes
         fi
