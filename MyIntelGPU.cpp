@@ -1,12 +1,6 @@
 
-#ifndef DEC_BUFFER_VCS
-#define DEC_BUFFER_VCS "MyIntelGPUVCS"
-#endif
 #ifndef DEC_BUFFER_IOUserClient
 #define DEC_BUFFER_IOUserClient "IOUserClient"
-#endif
-#ifndef DEC_BUFFER_VCSClient
-#define DEC_BUFFER_VCSClient "MyIntelGPUVCSClient"
 #endif
 #ifndef DEC_BUFFER_GPUClient
 #define DEC_BUFFER_GPUClient "MyIntelGPUClient"
@@ -41,7 +35,6 @@
 #include "MyIntelAccelerator.hpp"
 #include "MyIntelRing.hpp"
 #include "MyIntelGEMBuffer.hpp"   /* GEM_PAGE_SIZE for VRAM pool sizing */
-#include "MyIntelVCSClient.h"
 
 #include <libkern/libkern.h>
 #include <libkern/OSAtomic.h>
@@ -259,12 +252,6 @@ bool MyIntelGPU::init(OSDictionary *dict)
     fGttTotal     = 0;
     fMappableEnd  = 0;
     fGsm          = NULL;
-    fwGgttOffset  = 0;
-    fwSize        = 0;
-    fHuCLoaded    = false;
-    gucGgttOffset = 0;
-    gucSize       = 0;
-    fGuCLoaded    = false;
     fStolenBase   = 0;
     fStolenSize   = 0;
     fTransCount   = 0;
@@ -303,10 +290,6 @@ bool MyIntelGPU::init(OSDictionary *dict)
     fRingCallbacks = NULL;
     fGemRingRCS    = NULL;
     fGemRingBCS    = NULL;
-    fRingVCS       = NULL;
-    fGemRingVCS    = NULL;
-    fRingVCS2      = NULL;
-    fGemRingVCS2   = NULL;
     fAccelBatchBuf = NULL;
     fAccelBatchSrcBuf = NULL;
     for (uint32_t i = 0; i < kMyIntelBcsPoolSize; i++) fBcsBatchPool[i] = NULL;
@@ -326,8 +309,6 @@ bool MyIntelGPU::init(OSDictionary *dict)
     fFWRefCount    = 0;
     fFWPinned      = false;
     fRC6Enabled    = false;
-    fMediaFWHeld   = false;
-    fMediaFWMissCount = 0;
 
     /*
  * clear translation table
@@ -720,40 +701,16 @@ void MyIntelGPU::buildTranslationTable(void)
     fTransCount++;
 
     /*
- * Entry 1: VCS0 (Video Decode) —
+     * Entry 1: BCS0 (Blitter) —
      *
-     * Coffee Lake: 0x12000
-     * Alder Lake:  0x1C0000
-     *
-     * offset delta = 0x1C0000 - 0x12000 = 0x1AE000
-     *
- * register :
-     *   0x12000 + 0x80 = ENGINE_TAIL (Ring Tail Pointer)
-     *   0x12000 + 0x34 = ENGINE_HEAD (Ring Head Pointer)
-     *   0x12000 + 0x3C = ENGINE_CTL  (Ring Control)
-     *   0x12000 + 0x38 = ENGINE_START (Ring Start Address)
-     *   0x12000 + 0x30 = HWSTAM (Hardware Status Mask)
-     *
-     * reference: intel_engine_regs.h — RING_TAIL, RING_HEAD
-     */
-    fTransTable[fTransCount].name       = "VCS0 (Video Decode)";
-    fTransTable[fTransCount].fakeBase   = VCS0_BASE_FAKE;   /* 0x12000 */
-    fTransTable[fTransCount].realBase   = VCS0_BASE_REAL;   /* 0x1C0000 */
-    fTransTable[fTransCount].windowSize = ENGINE_WINDOW_SIZE;
-    fTransTable[fTransCount].enabled    = true;
-    fTransCount++;
-
-    /*
- * Entry 2: BCS0 (Blitter) —
-     *
- * offset (0x22000)
- * blit buffer / memory copy
+     * offset (0x22000)
+     * blit buffer / memory copy
      */
     fTransTable[fTransCount].name       = "BCS0 (Blitter)";
     fTransTable[fTransCount].fakeBase   = BCS0_BASE_FAKE;   /* 0x22000 */
     fTransTable[fTransCount].realBase   = BCS0_BASE_REAL;   /* 0x22000 */
     fTransTable[fTransCount].windowSize = ENGINE_WINDOW_SIZE;
- fTransTable[fTransCount].enabled = false; /* */
+    fTransTable[fTransCount].enabled    = false; /* */
     fTransCount++;
 
     /*
@@ -3570,84 +3527,7 @@ bool MyIntelGPU::initHardwareAcceleration(void)
 
 skip_bcs:
 
-    /*
-     * ── Step 4.5: Allocate GEM buffer for VCS ring ──
-     */
-    IODebug("HW Accel: Allocating VCS ring buffer (base=0x%X)...", VCS0_BASE_REAL);
 
-    fGemRingVCS = gemBufferCreate(
-        GEM_RING_SIZE,
-        GEM_FLAG_RING | GEM_FLAG_CPU_WRITE,
-        (uint32_t *)fGsm,
-        fGttTotal,
-        (void *)fApertureVA,
-        fApertureSize,
-        &MyIntelGPU::ggttInvalidateTrampoline, this);
-
-    if (!fGemRingVCS) {
-        IODebug("HW Accel: VCS ring GEM alloc failed");
-        goto skip_vcs;
-    }
-
-    ggttInvalidate();
-
-    /*
-     * ── Step 4.6: Create VCS Ring ──
-     */
-    IODebug("HW Accel: Creating VCS ring (mmio_base=0x%X)...", VCS0_BASE_REAL);
-
-    fRingVCS = ringCreate(
-        kMyIntelEngineVCS,
-        VCS0_BASE_REAL,
-        GEM_RING_SIZE,
-        fRingCallbacks);
-
-    if (!fRingVCS) {
-        IODebug("HW Accel: VCS ring init failed");
-        goto cleanup_vcs_gem;
-    }
-
-    IODebug("HW Accel: VCS ring created OK (ggttOffset=0x%X, vaddr=%p)",
-            fRingVCS->ggttOffset, fRingVCS->vaddr);
-
-skip_vcs:
-
-    /*
-     * ── Step 4.7: Create the second i915-enumerated RPL-U VDBOX (VCS2) ──
-     * Keep this separate from VCS0 so status, submission, and recovery can
-     * target the physical engine independently. Do not probe VCS1 or VCS3.
-     */
-    if (fDeviceID == 0xA7AC) {
-        fGemRingVCS2 = gemBufferCreate(
-            GEM_RING_SIZE,
-            GEM_FLAG_RING | GEM_FLAG_CPU_WRITE,
-            (uint32_t *)fGsm,
-            fGttTotal,
-            (void *)fApertureVA,
-            fApertureSize,
-            &MyIntelGPU::ggttInvalidateTrampoline, this);
-
-        if (fGemRingVCS2) {
-            ggttInvalidate();
-            fRingVCS2 = ringCreate(
-                kMyIntelEngineVCS,
-                VCS2_BASE_REAL,
-                GEM_RING_SIZE,
-                fRingCallbacks,
-                2); /* i915 hardware engine ID is VCS2; UABI calls it vcs1 */
-            if (!fRingVCS2) {
-                gemBufferDestroy(fGemRingVCS2, (uint32_t *)fGsm,
-                                 &MyIntelGPU::ggttInvalidateTrampoline, this);
-                fGemRingVCS2 = NULL;
-                IODebug("HW Accel: VCS2 ring init failed");
-            } else {
-                IODebug("HW Accel: VCS2 ring created OK (base=0x%X ggtt=0x%X)",
-                        VCS2_BASE_REAL, fRingVCS2->ggttOffset);
-            }
-        } else {
-            IODebug("HW Accel: VCS2 ring GEM alloc failed");
-        }
-    }
 
     /*
      * ── Step 5: Emit initial NOOPs and flush ──
@@ -3687,24 +3567,7 @@ skip_vcs:
         IODebug("HW Accel: BCS init commands submitted (tail=%u)", fRingBCS->tail);
     }
 
-    if (fRingVCS && ringIsInitialized(fRingVCS)) {
-        IODebug("HW Accel: Emitting VCS init commands...");
 
-        ringEmitFlushDW(fRingVCS, false, true);
-        ringEmitNOOP(fRingVCS);
-        ringEmitUserInterrupt(fRingVCS);
-
-        ringSubmit(fRingVCS, fRingCallbacks);
-        IODebug("HW Accel: VCS init commands submitted (tail=%u)", fRingVCS->tail);
-    }
-    if (fRingVCS2 && ringIsInitialized(fRingVCS2)) {
-        IODebug("HW Accel: Emitting VCS2 init commands...");
-        ringEmitFlushDW(fRingVCS2, false, true);
-        ringEmitNOOP(fRingVCS2);
-        ringEmitUserInterrupt(fRingVCS2);
-        ringSubmit(fRingVCS2, fRingCallbacks);
-        IODebug("HW Accel: VCS2 init commands submitted (tail=%u)", fRingVCS2->tail);
-    }
 
     /* Ring fetch runs inside the context's PPGTT (LEGACY_64B): map each
      * ring's backing pages into the identity window — otherwise the very
@@ -3714,8 +3577,6 @@ skip_vcs:
         const struct { void *buf; MyIntelRing *ring; const char *nm; } ringMaps[] = {
             { fGemRingRCS, fRingRCS, "RCS" },
             { fGemRingBCS, fRingBCS, "BCS" },
-            { fGemRingVCS, fRingVCS, "VCS" },
-            { fGemRingVCS2, fRingVCS2, "VCS2" },
         };
         for (auto &rm : ringMaps) {
             if (!rm.buf || !rm.ring || !rm.ring->lrcInited) continue;
@@ -3739,34 +3600,15 @@ skip_vcs:
     IOLog("MyIntelGPU: [fw-pin] held=%d refs=%u\n", fFWPinned ? 1 : 0, fFWRefCount);
 
     fAccelInitialized = true;
-    IODebug("=== HW Accel Init %s (RCS=%s BCS=%s VCS0=%s VCS2=%s) ===",
-            (fRingRCS && fRingBCS && fRingVCS && fRingVCS2) ? "OK" : "OK (partial)",
+    IODebug("=== HW Accel Init %s (RCS=%s BCS=%s) ===",
+            (fRingRCS && fRingBCS) ? "OK" : "OK (partial)",
             fRingRCS ? "yes" : "no",
-            fRingBCS ? "yes" : "no",
-            fRingVCS ? "yes" : "no",
-            fRingVCS2 ? "yes" : "no");
-    return (fRingRCS != NULL || fRingBCS != NULL ||
-            fRingVCS != NULL || fRingVCS2 != NULL);
+            fRingBCS ? "yes" : "no");
+    return (fRingRCS != NULL || fRingBCS != NULL);
 
     /*
      * ── Cleanup on failure ──
      */
-cleanup_vcs_gem:
-    if (fRingVCS2) {
-        ringDestroy(fRingVCS2, fRingCallbacks);
-        fRingVCS2 = NULL;
-    }
-    if (fGemRingVCS2) {
-        gemBufferDestroy(fGemRingVCS2, (uint32_t *)fGsm,
-                         &MyIntelGPU::ggttInvalidateTrampoline, this);
-        fGemRingVCS2 = NULL;
-    }
-    if (fGemRingVCS) {
-        gemBufferDestroy(fGemRingVCS, (uint32_t *)fGsm, &MyIntelGPU::ggttInvalidateTrampoline, this);
-        fGemRingVCS = NULL;
-    }
-    /* Fall through */
-
 cleanup_bcs_gem:
     if (fGemRingBCS) {
         gemBufferDestroy(fGemRingBCS, (uint32_t *)fGsm, &MyIntelGPU::ggttInvalidateTrampoline, this);
@@ -3914,321 +3756,7 @@ bool MyIntelGPU::_inIrqContext(void *context)
  *   4. Panel power on
  */
 
-/*
- * vcsLoadGuCFirmware — Load GuC firmware via WOPCM DMA engine
- *
- * Implements the i915 GuC load sequence (intel_guc_fw.c):
- *   guc_prepare_xfer()  → program GUC_SHIM_CONTROL (+ GUC_SHIM_CONTROL2 on IP 12.50+)
- *   guc_xfer_rsa()      → copy RSA signature into UOS_RSA_SCRATCH[0..63]
- *   intel_uc_fw_upload()→ DMA from GGTT to WOPCM dest 0x2000 with UOS_MOVE; the
- *                         source address is (vma.start + dma_start_offset)
- *   guc_wait_ucode()    → poll GUC_STATUS.GS_UKERNEL until READY (0xF0)
- *
- * GuC must be running before HuC can be authenticated on Gen12 (the GuC, not
- * the VCR, is the HuC loading agent there). The DMA_COPY_SIZE is derived from
- * the CSS header: 128 + (size_dw - header_size_dw) * 4.
- *
- * @param gpu      MyIntelGPU instance (register access + GGTT offset)
- * @param ggttOff  Source GGTT offset of the GuC image in aperture
- * @param fwSize   Raw file size in bytes (fallback if CSS parse fails)
- * @return true if GUC_STATUS reports GS_UKERNEL == READY, else false
- */
-bool vcsLoadGuCFirmware(MyIntelGPU *gpu, uint32_t ggttOff, uint32_t fwSize)
-{
-    if (!gpu) {
-        IODebug("GuC Load: INVALID params (gpu=%p)", gpu);
-        return false;
-    }
-    if (ggttOff == 0) {
-        IODebug("GuC Load: FAILED — GGTT offset 0");
-        return false;
-    }
-    if (!gpu->forceWakeGet()) {
-        IODebug("GuC Load: FAILED — forceWakeGet");
-        return false;
-    }
 
-    uint32_t headerDw = gpu->readAperture32(ggttOff + 0x04);
-    uint32_t totalFwDw = gpu->readAperture32(ggttOff + 0x18);
-    uint32_t copySize = fwSize;
-    if (headerDw > 0 && totalFwDw > headerDw) {
-        copySize = 128u + (totalFwDw - headerDw) * 4u;
-    }
-    IODebug("GuC Load: CSS size_dw=%u header_size_dw=%u -> DMA_COPY_SIZE=%u (file=%u)",
-            totalFwDw, headerDw, copySize, fwSize);
-
-    uint32_t preStatus = gpu->readReg32(GUC_STATUS_REG);
-    uint32_t preShim2 = gpu->readReg32(GUC_SHIM_CONTROL2);
-    uint32_t preWopcmSize = gpu->readReg32(GUC_WOPCM_SIZE_REG);
-    uint32_t preWopcmOff = gpu->readReg32(DMA_GUC_WOPCM_OFFSET_REG);
-    IODebug("GuC Load: pre-diag GUC_STATUS=0x%X SHIM2=0x%X WOPCM_SIZE=0x%X WOPCM_OFF=0x%X",
-            preStatus, preShim2, preWopcmSize, preWopcmOff);
-
-    bool success = false;
-    do {
-        /* uc_init_wopcm_regs(): lock WOPCM and publish the GuC base before the
-         * firmware DMA. i915 gt/uc/intel_uc.c does this once from the GuC path;
-         * without it the GuC bootrom never leaves reset (GUC_STATUS=0x1). The
-         * HuC loader inherits these values and must not rewrite them. */
-        gpu->writeReg32(GUC_WOPCM_SIZE_REG,
-                        (WOPCM_GUC_SIZE_ADLP & GUC_WOPCM_SIZE_MASK) | GUC_WOPCM_SIZE_LOCKED);
-        gpu->writeReg32(DMA_GUC_WOPCM_OFFSET_REG,
-                        (WOPCM_GUC_BASE_ADLP & GUC_WOPCM_OFFSET_MASK) |
-                        HUC_LOADING_AGENT_GUC | GUC_WOPCM_OFFSET_VALID);
-        uint32_t postWopcmSize = gpu->readReg32(GUC_WOPCM_SIZE_REG);
-        uint32_t postWopcmOff  = gpu->readReg32(DMA_GUC_WOPCM_OFFSET_REG);
-        IODebug("GuC Load: WOPCM init SIZE=0x%X (locked=%u) OFFSET=0x%X (valid=%u)",
-                postWopcmSize, (postWopcmSize & GUC_WOPCM_SIZE_LOCKED) ? 1u : 0u,
-                postWopcmOff, (postWopcmOff & GUC_WOPCM_OFFSET_VALID) ? 1u : 0u);
-
-        /* guc_prepare_xfer(): must run before the DMA. On IP < 12.55 (ADLP =
-         * 12.50) i915 also sets SRAM_INIT_TO_ZEROES + MIA_CACHING; without
-         * SRAM_INIT_TO_ZEROES the MCU stays in reset (GUC_STATUS=0x1). */
-        uint32_t shimFlags = GUC_DISABLE_SRAM_INIT_TO_ZEROES |
-                             GUC_ENABLE_READ_CACHE_LOGIC |
-                             GUC_ENABLE_MIA_CACHING |
-                             GUC_ENABLE_READ_CACHE_FOR_SRAM_DATA |
-                             GUC_ENABLE_READ_CACHE_FOR_WOPCM_DATA |
-                             GUC_ENABLE_MIA_CLOCK_GATING;
-        gpu->writeReg32(GUC_SHIM_CONTROL, shimFlags);
-        gpu->writeReg32(GEN9_GT_PM_CONFIG, GT_DOORBELL_ENABLE);
-        gpu->writeReg32(GUC_SHIM_CONTROL2,
-                        gpu->readReg32(GUC_SHIM_CONTROL2) | GUC_ENABLE_DEBUG_REG);
-
-        /* guc_xfer_rsa(): copy RSA signature from firmware blob to UOS_RSA_SCRATCH.
-         * The RSA is the 64 DW immediately after header+uCode in the CSS image. */
-        uint32_t rsaDwOff = ggttOff + copySize;
-        for (uint32_t i = 0; i < UOS_RSA_SCRATCH_COUNT; i++) {
-            gpu->writeReg32(UOS_RSA_SCRATCH(i), gpu->readAperture32(rsaDwOff + i * 4));
-        }
-
-        /* Destination: WOPCM offset 0x2000 (i915 intel_guc_fw_upload: "uCode
-         * expects the code to be loaded at 8k; locations below are the stack"). */
-        gpu->writeReg32(DMA_ADDR_0_LOW, ggttOff);
-        gpu->writeReg32(DMA_ADDR_0_HIGH, 0);
-        gpu->writeReg32(DMA_ADDR_1_LOW, 0x2000);
-        gpu->writeReg32(DMA_ADDR_1_HIGH, DMA_ADDRESS_SPACE_WOPCM);
-        gpu->writeReg32(DMA_COPY_SIZE, copySize);
-
-        /* DMA_CTRL is a MASKED register on Gen12: bits 31:16 are the write-enable
-         * mask for bits 15:0 (i915 REG_MASKED_FIELD_ENABLE = value | value<<16).
-         * A plain write leaves the mask at 0, HW drops it, START_DMA never
-         * asserts and the poll below reports a false "complete" (reads 0). */
-        uint32_t dmaCtrl = UOS_MOVE | START_DMA;
-        gpu->writeReg32(DMA_CTRL, (dmaCtrl << 16) | dmaCtrl);
-        IODebug("GuC Load: DMA_CTRL start=0x%X (masked write)", gpu->readReg32(DMA_CTRL));
-
-        bool dmaDone = false;
-        for (int i = 0; i < 100; i++) {
-            IODelay(1000);
-            uint32_t ctrl = gpu->readReg32(DMA_CTRL);
-            if ((ctrl & START_DMA) == 0) {
-                dmaDone = true;
-                IODebug("GuC Load: DMA complete after %d ms (DMA_CTRL=0x%X)", i + 1, ctrl);
-                break;
-            }
-        }
-
-        /* i915 uc_fw_xfer(): clear the write-enable bits once DMA is over */
-        gpu->writeReg32(DMA_CTRL, UOS_MOVE << 16);
-
-        if (!dmaDone) {
-            IODebug("GuC Load: FAILED — DMA timeout (DMA_CTRL=0x%X)", gpu->readReg32(DMA_CTRL));
-            break;
-        }
-
-        /* guc_wait_ucode(): poll for GS_UKERNEL == READY. The bootrom stage
-         * (GS_BOOTROM) reports failure codes such as WOPCM_FAILED (0x74) /
-         * LOADLOC_FAILED (0x75) / RSA_FAILED (0x50) when the IFWI did not
-         * prepare the WOPCM or the signature is rejected. */
-        uint32_t lastStatus = 0;
-        for (int i = 0; i < 500; i++) {
-            uint32_t status = gpu->readReg32(GUC_STATUS_REG);
-            lastStatus = status;
-            uint32_t ukernel = (status & GS_UKERNEL_MASK) >> GS_UKERNEL_SHIFT;
-            uint32_t bootrom = (status & GS_BOOTROM_MASK) >> GS_BOOTROM_SHIFT;
-            if (ukernel == GUC_LOAD_STATUS_READY) {
-                success = true;
-                IODebug("GuC Load: READY (status=0x%X ukernel=0x%02X)", status, ukernel);
-                break;
-            }
-            /* Any known bootrom failure — stop early instead of burning 500 ms. */
-            if (bootrom == 0x13 || bootrom == 0x2B || bootrom == 0x50 || bootrom == 0x73 ||
-                bootrom == 0x74 || bootrom == 0x75 || bootrom == 0x77 || bootrom == 0x79 ||
-                bootrom == 0x7A || bootrom == 0x7E) {
-                IODebug("GuC Load: FAILED — bootrom=0x%02X status=0x%X", bootrom, status);
-                break;
-            }
-            IODelay(1000);
-        }
-        if (!success) {
-            uint32_t ukernel = (lastStatus & GS_UKERNEL_MASK) >> GS_UKERNEL_SHIFT;
-            uint32_t bootrom = (lastStatus & GS_BOOTROM_MASK) >> GS_BOOTROM_SHIFT;
-            IODebug("GuC Load: FAILED — timeout/never-ready status=0x%X ukernel=0x%02X bootrom=0x%02X",
-                    lastStatus, ukernel, bootrom);
-        }
-    } while (false);
-
-    gpu->forceWakePut();
-    IODebug("GuC Load: %s", success ? "SUCCESS" : "FAILED");
-    return success;
-}
-
-/*
- * vcsLoadHuCFirmware — Load HuC firmware via GuC WOPCM DMA engine
- *
- * Implements the Gen12 HuC firmware load sequence per i915:
- *   intel_huc_fw.c → intel_huc_fw_upload() → uc_fw_xfer()
- *
- * Sequence:
- *   1. Acquire FORCEWAKE (GT + RENDER) via forceWakeGet()
- *   2. Write source address (firmware GGTT offset) to DMA_ADDR_0_LOW/HIGH
- *   3. Write dest address (WOPCM offset 0) to DMA_ADDR_1_LOW/HIGH with
- *      DMA_ADDRESS_SPACE_WOPCM
- *   4. Write copy size (CSS header + uCode) to DMA_COPY_SIZE
- *   5. Start DMA with HUC_UKERNEL | START_DMA in DMA_CTRL
- *   6. Poll DMA_CTRL for START_DMA clear (timeout ~100ms)
- *   7. Release FORCEWAKE via forceWakePut()
- *   8. Verify HUC_LOAD_SUCCESSFUL in GEN11_HUC_KERNEL_LOAD_INFO
- *
- * @param gpu      MyIntelGPU instance (for register access)
- * @param ctx      VCS context (unused, for API compatibility)
- * @param fw       Pointer to firmware binary (CSS header + uCode) — unused, GGTT offset from gpu->fwGgttOffset
- * @param fwSize   Size of firmware binary in bytes
- * @return true on success, false on failure
- */
-bool vcsLoadHuCFirmware(MyIntelGPU *gpu, void *ctx,
-                        const uint32_t *fw, uint32_t fwSize)
-{
-    (void)fw; (void)ctx; (void)fwSize;  /* fw/ctx unused; GGTT offset from gpu->fwGgttOffset */
-
-    if (!gpu) {
-        IODebug("HuC Load: INVALID params (gpu=%p)", gpu);
-        return false;
-    }
-
-    /* Firmware GGTT offset must be pre-set by client via gpu->setFwGgttOffset() */
-    if (gpu->getFwGgttOffset() == 0) {
-        IODebug("HuC Load: FAILED — no firmware GGTT offset set (gpu->fwGgttOffset=0)");
-        return false;
-    }
-
-    /* Acquire force wake for GT + RENDER domains */
-        if (!gpu->forceWakeGet()) {
-        IODebug("HuC Load: FAILED — forceWakeGet");
-        return false;
-    }
-
-    /* Pre-load engine state diagnostics (non-blocking). The VCR HuC load path
-     * does not program GuC, so if the GuC/HuC block is unpowered these MMIO
-     * reads return garbage (e.g. 0xFFFFC000) — which is why the HUC_LOAD oracle
-     * is a false negative. Log once so the register sanity is observable. */
-    {
-        uint32_t gucStatus = gpu->readReg32(GUC_STATUS_REG);
-        uint32_t wopcmSize = gpu->readReg32(GUC_WOPCM_SIZE_REG);
-        uint32_t wopcmOff  = gpu->readReg32(DMA_GUC_WOPCM_OFFSET_REG);
-        uint32_t loadInfo0 = gpu->readReg32(GEN11_HUC_KERNEL_LOAD_INFO);
-        uint32_t hucStatus2 = gpu->readReg32(HUC_STATUS2);
-        IODebug("HuC Load: pre-diag GUC_STATUS=0x%X WOPCM_SIZE=0x%X WOPCM_OFF=0x%X loadInfo=0x%X status2=0x%X",
-                gucStatus, wopcmSize, wopcmOff, loadInfo0, hucStatus2);
-    }
-
-    bool success = false;
-    uint32_t fwGgttOffset = gpu->getFwGgttOffset();
-    uint32_t fwSz = gpu->getFwSize();
-
-    do {
-        IODebug("HuC Load: fwGgttOffset=0x%X fwSize=%u", fwGgttOffset, fwSz);
-
-        /*
-         * Compute DMA copy size per i915 __check_ccs_header():
-         *   ucode_size = (size_dw - header_size_dw) * 4
-         *   copy_size  = sizeof(uc_css_header) + ucode_size = 128 + ucode_size
-         * Field offsets are from i915 struct uc_css_header (intel_uc_fw_abi.h,
-         * sizeof == 128): header_size_dw @ 0x04, size_dw @ 0x18.
-         */
-        uint32_t headerDw   = gpu->readAperture32(fwGgttOffset + 0x04);
-        uint32_t totalFwDw  = gpu->readAperture32(fwGgttOffset + 0x18);
-        uint32_t dmaCopySize = fwSz;
-        if (headerDw > 0 && totalFwDw > headerDw) {
-            dmaCopySize = 128u + (totalFwDw - headerDw) * 4u;
-        }
-        IODebug("HuC Load: CSS size_dw=%u header_size_dw=%u -> DMA_COPY_SIZE=%u (file=%u)",
-                totalFwDw, headerDw, dmaCopySize, fwSz);
-
-        /* Program DMA engine (GuC WOPCM DMA) per i915 uc_fw_xfer() */
-        /* Source: firmware in GGTT */
-        gpu->writeReg32(DMA_ADDR_0_LOW,  fwGgttOffset);
-        gpu->writeReg32(DMA_ADDR_0_HIGH, 0);
-
-        /* Destination: WOPCM offset 0, space = WOPCM */
-        gpu->writeReg32(DMA_ADDR_1_LOW,  0);
-        gpu->writeReg32(DMA_ADDR_1_HIGH, DMA_ADDRESS_SPACE_WOPCM);
-
-        /* Transfer size: CSS header (128B) + uCode (per i915) */
-        gpu->writeReg32(DMA_COPY_SIZE, dmaCopySize);
-
-        /* Start DMA: HUC_UKERNEL | START_DMA (bit 9 | bit 0). The HuC loading
-         * agent is NOT a DMA_CTRL field — it lives in DMA_GUC_WOPCM_OFFSET.
-         * DMA_CTRL is masked on Gen12: value in bits 15:0, write-enable in
-         * bits 31:16 (i915 REG_MASKED_FIELD_ENABLE) — a plain write is dropped. */
-        uint32_t hucCtrl = HUC_UKERNEL | START_DMA;
-        gpu->writeReg32(DMA_CTRL, (hucCtrl << 16) | hucCtrl);
-        IODebug("HuC Load: DMA_CTRL start=0x%X (masked write)", gpu->readReg32(DMA_CTRL));
-
-        /* Poll for completion (i915 intel_wait_for_register_fw: 100ms timeout) */
-        success = false;
-        for (int i = 0; i < 100; i++) {  /* 100 * 1ms = 100ms */
-            IODelay(1000);
-            uint32_t ctrl = gpu->readReg32(DMA_CTRL);
-            if ((ctrl & START_DMA) == 0) {
-                success = true;
-                IODebug("HuC Load: DMA complete after %d ms (DMA_CTRL=0x%X)", i + 1, ctrl);
-                break;
-            }
-        }
-
-        /* i915 uc_fw_xfer(): clear the write-enable bits once DMA is over */
-        gpu->writeReg32(DMA_CTRL, HUC_UKERNEL << 16);
-
-        if (!success) {
-            IODebug("HuC Load: FAILED — DMA timeout (DMA_CTRL=0x%X)", gpu->readReg32(DMA_CTRL));
-            break;
-        }
-
-        /* Verify load: HUC_LOAD_SUCCESSFUL in GEN11_HUC_KERNEL_LOAD_INFO (Gen11+).
-         * Legacy/non-GSC path may instead expose HUC_STATUS2.HUC_FW_VERIFIED. */
-        bool loaded = false;
-        for (int i = 0; i < 20; i++) {
-            uint32_t loadInfo = gpu->readReg32(GEN11_HUC_KERNEL_LOAD_INFO);
-            uint32_t status2  = gpu->readReg32(HUC_STATUS2);
-            if ((loadInfo & HUC_LOAD_SUCCESSFUL) || (status2 & HUC_FW_VERIFIED)) {
-                IODebug("HuC Load: VERIFIED (loadInfo=0x%X status2=0x%X)", loadInfo, status2);
-                loaded = true;
-                break;
-            }
-            IODelay(1000);
-        }
-        if (!loaded) {
-            uint32_t loadInfo = gpu->readReg32(GEN11_HUC_KERNEL_LOAD_INFO);
-            uint32_t status2  = gpu->readReg32(HUC_STATUS2);
-            IODebug("HuC Load: FAILED — not verified (loadInfo=0x%X status2=0x%X)", loadInfo, status2);
-            success = false;
-            break;
-        }
-
-    } while (false);
-
-    gpu->forceWakePut();
-
-    if (success) {
-        IODebug("HuC Load: SUCCESS");
-    } else {
-        IODebug("HuC Load: FAILED");
-    }
-
-    return success;
-}
 
 bool MyIntelGPU::forceWakeGet(void)
 {
@@ -4256,14 +3784,6 @@ bool MyIntelGPU::forceWakeGet(void)
         /*
          * Wake the two forcewake domains that exist on Gen11+ (i915
          * intel_uncore_fw_domains_init): GT + RENDER.
-         *
-         * There is NO single MEDIA domain on Gen11+ — FORCEWAKE_MEDIA_GEN9
-         * (0xA270 / ACK 0xD88) is Gen9/10-only; Gen11+ media engines use
-         * per-VDBOX/VEBOX domains (0xA540+4i / ACK 0xD50+4i). Waking the
-         * phantom 0xA270 and polling 0xD88 made the MEDIA ack read 0
-         * forever → 50ms timeout → HW accel disabled (boot log 2.0.8:
-         * "ForceWake: TIMEOUT ... media=0x00000000" while gt/render were
-         * already 0x1 = awake).
          *
          * RCS ring registers (RCS0_BASE = 0x2000) sit in the RENDER domain
          * (i915 __gen12_fw_ranges: 0x2000-0x26ff → FORCEWAKE_RENDER).
@@ -4293,7 +3813,6 @@ bool MyIntelGPU::forceWakeGet(void)
                 if ((ackGt & FW_BIT) && (ackRender & FW_BIT)) {
                     IODebug("ForceWake: domains awake (attempt %d: gt=0x%08X render=0x%08X)",
                             attempt + 1, ackGt, ackRender);
-                    mediaForceWakeGet();
                     return true;
                 }
                 IODelay(10);  /* 10us per iteration */
@@ -4321,67 +3840,10 @@ void MyIntelGPU::forceWakePut(void)
         /* Release force wake — clear request bits on GT + RENDER */
         writeReg32(FORCEWAKE_GT,     FW_MASK);
         writeReg32(FORCEWAKE_RENDER, FW_MASK);
-        mediaForceWakePut();
     }
 }
 
-bool MyIntelGPU::mediaForceWakeAssert(uint32_t vdboxInstance, bool vebox, uint32_t timeoutUs)
-{
-    if (!fRegs || !isValidRegs()) return false;
-    if (fMediaFWMissCount >= 3) return false;
 
-    uint32_t setReg = vebox ? FORCEWAKE_MEDIA_VEBOX(0)
-                            : FORCEWAKE_MEDIA_VDBOX(vdboxInstance);
-    uint32_t ackReg = vebox ? FORCEWAKE_ACK_MEDIA_VEBOX(0)
-                            : FORCEWAKE_ACK_MEDIA_VDBOX(vdboxInstance);
-    const char *name = vebox ? "VEBOX0" : (vdboxInstance == 2 ? "VDBOX2" : "VDBOX0");
-
-    writeReg32(setReg, FW_BIT | FW_MASK);
-
-    uint32_t ack = 0;
-    bool awake = false;
-    for (uint32_t waited = 0; waited < timeoutUs; waited += 10) {
-        ack = readReg32(ackReg);
-        if (ack & FW_BIT) { awake = true; break; }
-        IODelay(10);
-    }
-
-    IODebug("MediaForceWake: %s setReg=0x%05X ackReg=0x%05X set=0x%08X ack=0x%08X %s",
-            name, setReg, ackReg, readReg32(setReg), ack, awake ? "AWAKE" : "TIMEOUT");
-    return awake;
-}
-
-/*
- * Best-effort: a media ACK timeout must never fail the render path, so this
- * never returns a status and stops retrying after three consecutive misses.
- */
-void MyIntelGPU::mediaForceWakeGet(void)
-{
-    if (fMediaFWHeld || fMediaFWMissCount >= 3) return;
-
-    bool vdbox0 = mediaForceWakeAssert(0, false, FW_MEDIA_ACK_TIMEOUT_US);
-    bool vdbox2 = mediaForceWakeAssert(2, false, FW_MEDIA_ACK_TIMEOUT_US);
-    bool vebox0 = mediaForceWakeAssert(0, true,  FW_MEDIA_ACK_TIMEOUT_US);
-
-    fMediaFWHeld = vdbox0 || vdbox2 || vebox0;
-    if (fMediaFWHeld) {
-        fMediaFWMissCount = 0;
-        return;
-    }
-    if (++fMediaFWMissCount >= 3) {
-        IODebug("MediaForceWake: no media domain ACKed 3x — media MMIO (0x1C0000-0x1D3FFF) reads 0; giving up");
-    }
-}
-
-void MyIntelGPU::mediaForceWakePut(void)
-{
-    if (!fMediaFWHeld) return;
-
-    writeReg32(FORCEWAKE_MEDIA_VDBOX(0), FW_MASK);
-    writeReg32(FORCEWAKE_MEDIA_VDBOX(2), FW_MASK);
-    writeReg32(FORCEWAKE_MEDIA_VEBOX(0), FW_MASK);
-    fMediaFWHeld = false;
-}
 
 bool MyIntelGPU::rc6Enable(void)
 {
@@ -5121,26 +4583,9 @@ bool MyIntelGPU::start(IOService *provider)
     initHardwareAcceleration();
 
     if (fAccelInitialized) {
-        IODebug("Phase 6b: HW Acceleration OK (RCS=%s BCS=%s VCS=%s)",
+        IODebug("Phase 6b: HW Acceleration OK (RCS=%s BCS=%s)",
                 fRingRCS ? "yes" : "no",
-                fRingBCS ? "yes" : "no",
-                fRingVCS ? "yes" : "no");
-
-        if (fRingVCS) {
-            IOService *vcsNub = new IOService;
-            if (vcsNub && vcsNub->init()) {
-                vcsNub->attach(this);
-                vcsNub->setName(DEC_BUFFER_VCS);
-                vcsNub->setProperty("IOUserClientClass", "MyIntelVCSClient");
-                vcsNub->setProperty("IOProviderClass", "IOService");
-                vcsNub->registerService();
-                vcsNub->release();
-                IODebug("Phase 6b: %s nub published — user-space can open VCS", DEC_BUFFER_VCS);
-            } else {
-                IODebug("Phase 6b: %s nub alloc/init failed", DEC_BUFFER_VCS);
-                if (vcsNub) vcsNub->release();
-            }
-        }
+                fRingBCS ? "yes" : "no");
     } else {
         IODebug("Phase 6b: HW Acceleration not available (framebuffer mode)");
     }
@@ -5219,8 +4664,6 @@ bool MyIntelGPU::start(IOService *provider)
             if (bytesData) bytesData->release();
         }
     }
-
-    startPhase7Media();
 
     setProperty(DEC_BUFFER_IOUserClient, DEC_BUFFER_GPUClient);
     registerService();
@@ -5602,14 +5045,6 @@ void MyIntelGPU::stop(IOService *provider)
         ringDestroy(fRingBCS, fRingCallbacks);
         fRingBCS = NULL;
     }
-    if (fRingVCS) {
-        ringDestroy(fRingVCS, fRingCallbacks);
-        fRingVCS = NULL;
-    }
-    if (fRingVCS2) {
-        ringDestroy(fRingVCS2, fRingCallbacks);
-        fRingVCS2 = NULL;
-    }
 
     /* Free GEM buffers for rings */
     if (fGemRingRCS) {
@@ -5619,15 +5054,6 @@ void MyIntelGPU::stop(IOService *provider)
     if (fGemRingBCS) {
         gemBufferDestroy(fGemRingBCS, (uint32_t *)fGsm, &MyIntelGPU::ggttInvalidateTrampoline, this);
         fGemRingBCS = NULL;
-    }
-    if (fGemRingVCS) {
-        gemBufferDestroy(fGemRingVCS, (uint32_t *)fGsm, &MyIntelGPU::ggttInvalidateTrampoline, this);
-        fGemRingVCS = NULL;
-    }
-    if (fGemRingVCS2) {
-        gemBufferDestroy(fGemRingVCS2, (uint32_t *)fGsm,
-                         &MyIntelGPU::ggttInvalidateTrampoline, this);
-        fGemRingVCS2 = NULL;
     }
 
     /* Free ring callbacks struct */
@@ -6128,35 +5554,7 @@ void MyIntelGPU::processEngineInterrupt(uint32_t bank)
     readReg32(GEN11_GT_INTR_DW(bank)); /* posting read */
 }
 
-/*
- * ─────────────────────────────────────────────────────────────────
- *  void MyIntelGPU::vcsFlushPendingQueue(void)
- *
- *  2.0.255: called from engineReset after a GDRST domain reset. Every
- *  batch queued while the engine was wedged is unrecoverable (its ring
- *  position was rewound) and would otherwise fill the pending queue to
- *  RING_PENDING_MAX, making every subsequent submit return kIOReturnBusy.
- * ─────────────────────────────────────────────────────────────────
- */
-void MyIntelGPU::vcsFlushPendingQueue(void)
-{
-    IOLock *lock = getEngineLock();
-    if (!lock) {
-        return;
-    }
-    IOLockLock(lock);
-    if (fRingVCS) {
-        IODebug("vcsFlushPendingQueue: dropping %u dead pending batch(es)",
-                fRingVCS->pendingCount);
-        fRingVCS->pendingCount = 0;
-        fRingVCS->pendingHead  = 0;
-        fRingVCS->workPending  = false;
-        /* engineReset rewound the HW fetch point (GDRST + HEAD/TAIL=0);
-         * software ring cursors must follow or space leaks to zero */
-        ringResetSoftware(fRingVCS);
-    }
-    IOLockUnlock(lock);
-}
+
 
 /*
  * ─────────────────────────────────────────────────────────────────

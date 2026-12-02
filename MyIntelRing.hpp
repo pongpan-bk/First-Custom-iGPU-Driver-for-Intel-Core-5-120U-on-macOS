@@ -27,10 +27,8 @@
  *  Engine MMIO Base Offsets (from MyIntelGPU.hpp)
  * ─────────────────────────────────────────────
  *
- *  RCS0_BASE = 0x02200  (Render — Gen12+/TGL/ADL/RPL; Gen11 and earlier used 0x02000)
- *  BCS0_BASE = 0x22000  (Blitter — same)
- *  VCS0_BASE = 0x1C0000 (Video — differs from CFL; use translateAddress)
- *  VECS0_BASE = 0x1C8000 (Video Encode — differs)
+ *  RCS0_BASE = 0x02000  (Render)
+ *  BCS0_BASE = 0x22000  (Blitter)
  *
  *  Register offsets from engine base (Xe / Gen12+):
  *    RING_TAIL    = base + 0x30  (write tail to submit)

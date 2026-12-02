@@ -1,3 +1,4 @@
 *.o
 MyIntelGPU.kext/
 .DS_Store
+.omo/

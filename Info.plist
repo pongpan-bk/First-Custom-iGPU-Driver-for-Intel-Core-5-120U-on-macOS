@@ -3,37 +3,64 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
-	<string>en</string>
+	<string>English</string>
 	<key>CFBundleExecutable</key>
 	<string>MyIntelGPU</string>
+	<key>CFBundleGetInfoString</key>
+	<string>MyIntelGPU Native Driver 22.5.15</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.pongpan-bk.MyIntelGPU</string>
+	<string>com.myintelgpu.driver</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>MyIntelGPU</string>
+	<string>MyIntelGPU Native Graphics Kernel Extension</string>
 	<key>CFBundlePackageType</key>
 	<string>KEXT</string>
 	<key>CFBundleShortVersionString</key>
-	<string>5.0.377</string>
+	<string>22.5.15</string>
 	<key>CFBundleSignature</key>
 	<string>????</string>
 	<key>CFBundleVersion</key>
-	<string>5.0.377</string>
+	<string>22.0.5</string>
 	<key>GPUCompanionBundles</key>
 	<array>
 		<string>AppleIntelICLGraphicsGLDriver.bundle</string>
 		<string>AppleIntelICLGraphicsMTLDriver.bundle</string>
-		<string>AppleIntelICLGraphicsVADriver.bundle</string>
-		<string>AppleIntelICLGraphicsVAME.bundle</string>
-		<string>MyIntelGPUMTLDriver.bundle</string>
 	</array>
 	<key>IOKitPersonalities</key>
 	<dict>
-		<key>Gen7</key>
+		<key>Gen12Native</key>
 		<dict>
 			<key>CFBundleIdentifier</key>
-			<string>com.pongpan-bk.MyIntelGPU</string>
+			<string>com.myintelgpu.driver</string>
+			<key>Debug</key>
+			<dict>
+				<key>LogEnable</key>
+				<false/>
+				<key>LogHeader</key>
+				<dict>
+					<key>File</key>
+					<false/>
+					<key>Function</key>
+					<true/>
+					<key>Indent</key>
+					<true/>
+					<key>Line</key>
+					<false/>
+					<key>LogLevel</key>
+					<true/>
+					<key>Module</key>
+					<true/>
+					<key>StackLevel</key>
+					<false/>
+					<key>Stamp</key>
+					<false/>
+					<key>Tag</key>
+					<false/>
+					<key>ThreadId</key>
+					<false/>
+				</dict>
+			</dict>
 			<key>Development</key>
 			<dict>
 				<key>AddressMode</key>
@@ -42,28 +69,22 @@
 				<integer>3</integer>
 				<key>AllowIOSurfaceRenderCompression</key>
 				<integer>1</integer>
-				<key>AllowRenderCompression</key>
-				<integer>1</integer>
 				<key>CsbProcModeSelect</key>
+				<integer>0</integer>
+				<key>DisableBA</key>
 				<integer>0</integer>
 				<key>DisablePageFaultHandling</key>
 				<integer>0</integer>
-				<key>DisableTailCoalescing</key>
-				<integer>0</integer>
 				<key>DisplaySurfaceInEDRAM</key>
-				<integer>2</integer>
+				<integer>0</integer>
 				<key>EUThrottle</key>
 				<integer>0</integer>
-				<key>EnableBlitLib</key>
-				<integer>1</integer>
-				<key>EnableL3Atomics</key>
-				<integer>1</integer>
 				<key>EnablePlaneRotation</key>
 				<integer>0</integer>
 				<key>EnablePreemption</key>
 				<integer>1</integer>
 				<key>ForceDisableEDRAM</key>
-				<integer>0</integer>
+				<integer>1</integer>
 				<key>GraphicsSchedulerSelect</key>
 				<integer>0</integer>
 				<key>HwCtxCacheUpdate</key>
@@ -83,7 +104,7 @@
 				<key>PixelBackendThrottle</key>
 				<integer>0</integer>
 				<key>PreemptionDelayIntervalUS</key>
-				<integer>400</integer>
+				<integer>160</integer>
 				<key>PreemptionTimerIntervalUS</key>
 				<integer>2000</integer>
 				<key>RingSizeKB</key>
@@ -94,12 +115,10 @@
 				<integer>0</integer>
 				<key>SchedPmNotifyEnable</key>
 				<integer>1</integer>
-				<key>SchedSecure</key>
-				<integer>1</integer>
 				<key>SchedThrottleCapMS</key>
 				<integer>100</integer>
 				<key>SchedulerFallbackOnFirmwareFail</key>
-				<integer>0</integer>
+				<integer>1</integer>
 				<key>SemaphoreWaitPoll</key>
 				<integer>1</integer>
 				<key>SeparateAddressSpace</key>
@@ -110,15 +129,15 @@
 				<integer>0</integer>
 				<key>SingleChannelIndex</key>
 				<integer>0</integer>
-				<key>SurfaceSizeBasedBlitDestinationBypassLLC</key>
-				<integer>2</integer>
-				<key>SurfaceSizeBasedColorBufferLLCBypass</key>
-				<integer>2</integer>
 				<key>TelemetryDisable</key>
-				<integer>0</integer>
+				<integer>1</integer>
 				<key>WaitForComplete</key>
 				<integer>0</integer>
 			</dict>
+			<key>GPURawCounterBundleName</key>
+			<string>AppleIntelICLGraphicsMTLDriver</string>
+			<key>GPURawCounterPluginClassName</key>
+			<string>IGGPURawCounterSourceGroup</string>
 			<key>IOAccelDisplayPipeCapabilities</key>
 			<dict>
 				<key>DisplayPipeSupported</key>
@@ -133,119 +152,40 @@
 			</dict>
 			<key>IOClass</key>
 			<string>MyIntelGPU</string>
-			<key>IODVDBundleName</key>
-			<string>AppleIntelICLGraphicsVADriver</string>
 			<key>IOGLBundleName</key>
 			<string>AppleIntelICLGraphicsGLDriver</string>
-			<key>IOGVABGRAEnc</key>
-			<string>Gen11</string>
-			<key>IOGVACodec</key>
-			<string>Gen11</string>
-			<key>IOGVAH264EncodeCapabilities</key>
-			<dict>
-				<key>VTQualityRating</key>
-				<integer>50</integer>
-				<key>VTRating</key>
-				<integer>400</integer>
-			</dict>
-			<key>IOGVAHEVCDecode</key>
-			<string>2</string>
-			<key>IOGVAHEVCDecodeCapabilities</key>
-			<dict>
-				<key>VTPerProfileDetails</key>
-				<dict>
-					<key>1</key>
-					<dict>
-						<key>VTMaxDecodeLevel</key>
-						<integer>186</integer>
-					</dict>
-					<key>2</key>
-					<dict>
-						<key>VTMaxDecodeLevel</key>
-						<integer>186</integer>
-					</dict>
-					<key>3</key>
-					<dict>
-						<key>VTMaxDecodeLevel</key>
-						<integer>186</integer>
-					</dict>
-				</dict>
-				<key>VTSupportedProfileArray</key>
-				<array>
-					<integer>1</integer>
-					<integer>2</integer>
-					<integer>3</integer>
-				</array>
-			</dict>
-			<key>IOGVAHEVCEncode</key>
-			<string>2</string>
-			<key>IOGVAHEVCEncodeCapabilities</key>
-			<dict>
-				<key>VTPerProfileDetails</key>
-				<dict>
-					<key>1</key>
-					<dict>
-						<key>VTMaxEncodeLevel</key>
-						<integer>183</integer>
-					</dict>
-					<key>2</key>
-					<dict>
-						<key>VTMaxEncodeLevel</key>
-						<integer>183</integer>
-					</dict>
-				</dict>
-				<key>VTQualityRating</key>
-				<integer>80</integer>
-				<key>VTRating</key>
-				<integer>100</integer>
-				<key>VTSupportedProfileArray</key>
-				<array>
-					<integer>1</integer>
-					<integer>2</integer>
-				</array>
-			</dict>
 			<key>IOMatchCategory</key>
 			<string>IOAccelerator</string>
 			<key>IOPCIClassMatch</key>
 			<string>0x03000000&amp;0xff000000</string>
-			<key>IOPCIMatch</key>
+			<key>IOPCIPrimaryMatch</key>
 			<string>0xa7ac8086</string>
 			<key>IOProbeScore</key>
 			<integer>20000</integer>
 			<key>IOProviderClass</key>
 			<string>IOPCIDevice</string>
-			<key>IOVABundleName</key>
-			<string>AppleIntelICLLPGraphicsVAME</string>
-			<key>IOVARendererID</key>
-			<integer>17301632</integer>
-			<key>model</key>
-			<string>Intel(R) Graphics</string>
+			<key>IOSourceVersion</key>
+			<string>0.0.0.0.0</string>
+			<key>MetalPluginName</key>
+			<string>AppleIntelICLGraphicsMTLDriver</string>
 		</dict>
 	</dict>
-	<key>MaxKernel</key>
-	<string></string>
-	<key>MinKernel</key>
-	<string>22.0.0</string>
-	<key>NSHumanReadableCopyright</key>
-	<string>Copyright © 2026 pongpan-bk. All rights reserved.</string>
 	<key>OSBundleLibraries</key>
 	<dict>
 		<key>com.apple.iokit.IOGraphicsFamily</key>
-		<string>597</string>
+		<string>1.0.0b1</string>
 		<key>com.apple.iokit.IOPCIFamily</key>
-		<string>2.9</string>
-		<key>com.apple.iokit.IOSurface</key>
-		<string>1.0</string>
+		<string>1.0.0b1</string>
 		<key>com.apple.kpi.bsd</key>
-		<string>22.6.6</string>
+		<string>8.0.0</string>
 		<key>com.apple.kpi.iokit</key>
-		<string>22.6.6</string>
+		<string>8.0.0</string>
 		<key>com.apple.kpi.libkern</key>
-		<string>22.6.6</string>
+		<string>8.0.0</string>
 		<key>com.apple.kpi.mach</key>
-		<string>22.6.6</string>
+		<string>8.0.0</string>
 		<key>com.apple.kpi.unsupported</key>
-		<string>22.6.6</string>
+		<string>8.0.0</string>
 	</dict>
 </dict>
 </plist>

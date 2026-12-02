@@ -33,7 +33,6 @@
 
 /* Phase 5 — GEM Buffer + Ring Buffer includes */
 #include "MyIntelGEMBuffer.hpp"
-#include "MyIntelVCS.h"
 
 /* 2.0.224: early-boot progress marker. Written to NVRAM + IOLog at every
  * startup phase so a hard-locked boot (myintelfb=1, hangs before logd)
@@ -44,7 +43,6 @@ extern void mygpuProgress(const char *tag);
 /* Forward declaration for ring struct — full definition in MyIntelRing.hpp */
 struct MyIntelRing;
 struct MyIntelRingCallbacks;
-class MyIntelVCSClient;
 
 #pragma mark - Constants & Register Offsets
 
@@ -68,8 +66,8 @@ class MyIntelVCSClient;
 /*
  * Client task types — submitClientTaskViaRing() contract (selector 3,
  * scalarInput[1]; packetData = scalarInput[2]). Identifies the staged
- * batch so the ring can log/route pending work (future engines: media,
- * blitter). kMyIntelTaskTypeWriteMagic = proof batch (SDI magic + LRI
+ * batch so the ring can log/route pending work (future engines: blitter).
+ * kMyIntelTaskTypeWriteMagic = proof batch (SDI magic + LRI
  * CS_GPR0 + SRM readback); packetData = u64 magic, 0 = default.
  */
 enum {
@@ -86,13 +84,10 @@ enum {
  * MMIO Register Address Engine Base
  * ──────────────────────────────────────────
  * Coffee Lake (GEN9) Alder Lake (GEN12+)
- * RCS0 = 0x02000 RCS0 = 0x02200 ← !
- * VCS0 = 0x12000 VCS0 = 0x1c0000 ← !
+ * RCS0 = 0x02000 RCS0 = 0x02000
  * BCS0 = 0x22000 BCS0 = 0x22000 ()
- * VECS0 = 0x1a000 VECS0 = 0x1c8000 ← !
- * VCS1 = N/A () VCS1 = 0x1d0000 (BSD3 slot)
- *    VCS2 = N/A                       VCS2 = —
- *    CCS0 = N/A                       CCS0 = 0x1a000
+ * VECS0 = 0x1a000 VECS0 = 0x1c8000
+ * CCS0  = N/A    CCS0  = 0x1a000
  *
  * : intel_engine_cs.c __engine_mmio_base()
  *           i915_pci.c  ENGINE_*_MMIO_BASE macros
@@ -100,10 +95,6 @@ enum {
  */
 #define RCS0_BASE_REAL 0x02000 /* Render — RENDER_RING_BASE=0x2000 on ALL gens incl Gen12 (i915_reg.h; mmio_bases entry graphics_ver=1). Was wrongly 0x2200 (DKL PHY reg, not an engine). */
 #define RCS0_BASE_FAKE      0x02000
-
-#define VCS0_BASE_REAL 0x1C0000 /* Video Decode Gen12+ () */
-#define VCS0_BASE_FAKE 0x12000 /* Coffee Lake () */
-#define VCS2_BASE_REAL 0x1D0000 /* Second enumerated RPL-U VDBOX (i915 VCS2) */
 
 #define BCS0_BASE_REAL 0x22000 /* Blitter — */
 #define BCS0_BASE_FAKE      0x22000
@@ -361,9 +352,7 @@ enum {
 
 /* Forcewake (Gen12/RPL) */
 #define FORCEWAKE_RENDER_GEN9           0xA278
-#define FORCEWAKE_MEDIA_GEN9            0xA270
 #define FORCEWAKE_ACK_RENDER_GEN9       0xD84
-#define FORCEWAKE_ACK_MEDIA_GEN9       0xD88
 #define FORCEWAKE_MT                    0xA188
 #define FORCEWAKE                     0xA18C
 #define FORCEWAKE_KERNEL               (1U << 0)
@@ -372,7 +361,6 @@ enum {
 /* Power Well (Gen9+) */
 #define GEN9_PG_ENABLE                   0xA210
 #define GEN9_RENDER_PG_ENABLE            (1U << 0)
-#define GEN9_MEDIA_PG_ENABLE             (1U << 1)
 #define GEN9_PWRGT_DOMAIN_STATUS         0xA2A0
 
 /* RING_CTL additional bits */
@@ -440,29 +428,6 @@ enum {
 #define FORCEWAKE_ACK_GT        0x130044 /* Acknowledge: read to confirm wake (FORCEWAKE_ACK_GT_GEN9) */
 #define FORCEWAKE_RENDER        0xA278   /* Request: RENDER domain — guards RCS ring regs (Gen9+: FORCEWAKE_RENDER_GEN9) */
 #define FORCEWAKE_ACK_RENDER    0x0D84   /* Acknowledge: RENDER domain (FORCEWAKE_ACK_RENDER_GEN9) */
-#define FORCEWAKE_MEDIA         0xA270   /* Gen9/10 ONLY — NO single MEDIA domain on Gen11+ (per-VDBOX/VEBOX instead); DO NOT USE here */
-#define FORCEWAKE_ACK_MEDIA     0x0D88   /* Acknowledge: MEDIA domain (FORCEWAKE_ACK_MEDIA_GEN9) */
-
-/*
- * Gen11+ media forcewake domains — one per VDBOX / VEBOX engine.
- * Reference: i915 gt/intel_gt_regs.h:917
- *   FORCEWAKE_MEDIA_VDBOX_GEN11(n)     = 0xA540 + n*4
- *   FORCEWAKE_MEDIA_VEBOX_GEN11(n)     = 0xA560 + n*4
- * and gt/intel_gt_regs.h:49
- *   FORCEWAKE_ACK_MEDIA_VDBOX_GEN11(n) = 0xD50  + n*4
- *   FORCEWAKE_ACK_MEDIA_VEBOX_GEN11(n) = 0xD70  + n*4
- *
- * n is the engine INSTANCE number, not the MMIO slot:
- *   VCS0  @0x1C0000 → n=0   VCS2 @0x1D0000 → n=2   VECS0 @0x1C8000 → n=0
- * i915 intel_uncore.c:1349 maps MMIO ranges accordingly:
- *   0x1C0000-0x1C3FFF → MEDIA_VDBOX0 · 0x1C8000-0x1CFFFF → MEDIA_VEBOX0
- *   0x1D0000-0x1D3FFF → MEDIA_VDBOX2
- * Without these, every register inside those ranges reads back 0.
- */
-#define FORCEWAKE_MEDIA_VDBOX(n)      (0xA540U + (uint32_t)(n) * 4U)
-#define FORCEWAKE_ACK_MEDIA_VDBOX(n)  (0x0D50U + (uint32_t)(n) * 4U)
-#define FORCEWAKE_MEDIA_VEBOX(n)      (0xA560U + (uint32_t)(n) * 4U)
-#define FORCEWAKE_ACK_MEDIA_VEBOX(n)  (0x0D70U + (uint32_t)(n) * 4U)
 
 /* Force Wake domain bits (multicast) */
 #define FW_BIT                  (1U << 0)   /* Bit 0 = request */
@@ -471,7 +436,6 @@ enum {
 /* Force Wake timeout */
 #define FW_ACK_TIMEOUT_US       50000   /* 50ms max wait for ACK */
 #define FW_RETRY_MAX            5       /* 2.0.215: forcewake hard-retry rounds before failing */
-#define FW_MEDIA_ACK_TIMEOUT_US 2000    /* 2ms per media domain (i915 media ACK is immediate when the well is on) */
 
 /* RC6 (Render Standby) — GPU deep idle */
 #define RC_CONTROL              0xA090   /* RC6 enable/control */
@@ -653,15 +617,10 @@ class MyIntelGPU : public IOService {
     friend class MyIntelFramebuffer;
     friend class MyIntelAccelClient;
     friend class MyIntelAccelerator;
-    /* v3.3.4: VCS client walks provider rings + canary-guarded engine lock */
-    friend class MyIntelVCSClient;
 
 public:
 
-    inline uint32_t getFwGgttOffset() const { return fwGgttOffset; }
-    inline void setFwGgttOffset(uint32_t v) { fwGgttOffset = v; }
-    inline uint32_t getFwSize() const { return fwSize; }
-    inline void setFwSize(uint32_t v) { fwSize = v; }
+
 
     /*
      * ─────────────────────────────────────
@@ -1174,9 +1133,6 @@ public:
 
     virtual bool forceWakeGet(void);
     virtual void forceWakePut(void);
-    void mediaForceWakeGet(void);
-    void mediaForceWakePut(void);
-    bool mediaForceWakeAssert(uint32_t vdboxInstance, bool vebox, uint32_t timeoutUs);
     virtual bool rc6Enable(void);
     virtual void rc6Disable(void);
     virtual bool gpuSuspend(void);
@@ -1239,15 +1195,10 @@ public:
 
     MyIntelRing *getRingRCS(void) const { return fRingRCS; }
     MyIntelRing *getRingBCS(void) const { return fRingBCS; }
-    MyIntelRing *getVCSRing(void) const { return fRingVCS; }
-    MyIntelRing *getVCS2Ring(void) const { return fRingVCS2; }
-    /* 2.0.255: drop all queued-but-dead batches after an engine reset
-     * (takes fEngineLock internally; call with no lock held). */
-    void vcsFlushPendingQueue(void);
     MyIntelRingCallbacks *getRingCallbacks(void) const { return fRingCallbacks; }
     volatile uint8_t *getApertureVA(void) const { return fApertureVA; }
 
-    /* Phase 9 — GEM user-space accessors (VCS client buffer allocation, kext side) */
+    /* Phase 9 — GEM user-space accessors */
     uint32_t *getGsm(void) const { return (uint32_t *)fGsm; }
     uint64_t getApertureSize(void) const { return fApertureSize; }
     uint32_t getGttTotal(void) const { return fGttTotal; }
@@ -1297,13 +1248,7 @@ private:
     IOMemoryDescriptor      *fGSMDesc;         /*!< GSM (GTT PTE array) descriptor */
     IOMemoryMap             *fGSMMap;          /*!< GSM (GTT PTE array) UC mapping */
 
-    /* HuC Firmware Load — set by client before VCS init */
-    uint32_t                 fwGgttOffset;     /*!< Firmware GGTT offset (set by client via GEM buffer) */
-    uint32_t                 fwSize;           /*!< Firmware binary size in bytes */
-    bool                     fHuCLoaded;       /*!< True if HuC firmware has been loaded */
-    uint32_t                 gucGgttOffset;    /*!< GuC firmware GGTT offset (set by client) */
-    uint32_t                 gucSize;          /*!< GuC firmware binary size in bytes */
-    bool                     fGuCLoaded;       /*!< True if GuC firmware has been loaded */
+
 
     /* Phase 4.2 — Stolen Memory (VRAM) Info */
     uint64_t                 fStolenBase;      /*!< Physical base of stolen DRAM (from GGTT PTE[0]) */
@@ -1445,8 +1390,6 @@ private:
     /* Ring Buffer Engines */
     MyIntelRing              *fRingRCS;           /*!< Render Command Streamer ring */
     MyIntelRing              *fRingBCS;           /*!< Blitter Command Streamer ring */
-    MyIntelRing              *fRingVCS;           /*!< Video Command Streamer ring (VCS0) */
-    MyIntelRing              *fRingVCS2;          /*!< Second enumerated VDBOX ring (VCS2) */
 
     /* Ring Callbacks — struct for ringCreate/Submit */
     MyIntelRingCallbacks     *fRingCallbacks;     /*!< Dynamically allocated callbacks */
@@ -1455,8 +1398,6 @@ private:
      *  (Phase 5: just track RCS + BCS ring buffers) */
     MyIntelGEMBuffer         *fGemRingRCS;        /*!< GEM buffer for RCS ring */
     MyIntelGEMBuffer         *fGemRingBCS;        /*!< GEM buffer for BCS ring */
-    MyIntelGEMBuffer         *fGemRingVCS;        /*!< GEM buffer for VCS ring */
-    MyIntelGEMBuffer         *fGemRingVCS2;       /*!< GEM buffer for VCS2 ring */
 
     /* Phase 5 init state */
     bool                      fAccelInitialized;  /*!< true after initHardwareAcceleration() */
@@ -1468,8 +1409,7 @@ private:
      * v3.3.4: the lock is NEVER freed during the kext lifetime (stop()/
      * free() only NULL-log it) — a freed lock re-enters the zone and a
      * concurrently-walking IRQ/client thread can read a recycled (garbage)
-     * pointer → GPF (panic: kickCommandSet2 / vcsFlushPendingQueue,
-     * fEngineLock=0xffff01aa…). Canaries + canonical-address check let
+     * pointer → GPF. Canaries + canonical-address check let
      * getEngineLock() detect corruption and fail safe with NULL. */
      uint32_t                  fEngineLockCanaryBefore;  /*!< MYINTEL_ENGINE_LOCK_MAGIC_BEFORE */
     uint32_t                  _engineLockPad0;          /*!< explicit pad to keep fEngineLock 8-byte aligned */
@@ -1504,8 +1444,6 @@ private:
     uint32_t                  fFWRefCount;         /*!< Force wake reference count */
     bool                      fFWPinned;           /*!< Accel-init sticky forcewake ref held */
     bool                      fRC6Enabled;         /*!< RC6 currently active */
-    bool                      fMediaFWHeld;        /*!< Media (VDBOX/VEBOX) forcewake asserted */
-    uint8_t                   fMediaFWMissCount;   /*!< Consecutive all-domain ACK misses (give up at 3) */
 
     /* Accessor for IntelFramebuffer (for interrupt wiring) */
     IntelFramebuffer *getFramebuffer(void) const { return fFramebuffer; }
@@ -1522,40 +1460,6 @@ private:
     /* Phase 6c — accelerator accessor (NULL unless myintelaccel set) */
     class MyIntelAccelerator *getAccelerator(void) const { return fAccelerator; }
 
-    /*
-     * ─────────────────────────────────────
-     *  Phase 7 — Media Engine Members
-     *  (MyIntelMedia.cpp)
-     * ─────────────────────────────────────
-     */
-    bool     initMediaEngines(void);
-    void     setMediaClockGating(void);
-    void     publishMediaProperties(void);
-    bool     startPhase7Media(void);
-
-    /* Phase 7 state */
-    bool                      fMediaInitialized;     /*!< true after startPhase7Media() */
-    uint32_t                  fVdboxDisableMask;     /*!< unsupported/disabled VDBOX slots */
-    uint32_t                  fActiveVdboxCount;     /*!< number of available VDBOX */
-    uint32_t                  fActiveVeboxCount;     /*!< number of available VEBOX */
-    /* VDBOX instance tracking — max 4 (RPL-P) */
-    /* VEBOX instance tracking — max 2 (RPL-P) */
-    /* These are defined in MyIntelMedia.hpp as opaque structs;
-     * inline arrays here to keep the class layout self-contained. */
-    struct {
-        uint32_t mmioBase;
-        uint32_t sfcBase;
-        uint32_t auxInvReg;
-        uint8_t  index;
-        bool     hasSfc;
-        bool     enumerated;
-    } fVdboxInstances[4];
-    struct {
-        uint32_t mmioBase;
-        uint32_t auxInvReg;
-        uint8_t  index;
-        bool     enumerated;
-    } fVeboxInstances[2];
 };
 
 #endif /* __MY_INTEL_GPU_HPP__ */

@@ -89,9 +89,8 @@ LDFLAGS = -flto \
 
 # ใช้รายการไฟล์ที่มีอยู่จริงแล้วให้ -flto + -dead_strip ตัดฟังก์ชันที่ไม่มีใครเรียกออกอัตโนมัติ
 ALL_CANDIDATES = MyIntelGPU.cpp IntelFramebuffer.cpp MyIntelFramebuffer.cpp \
-                 MyIntelAccelerator.cpp MyIntelMedia.cpp \
+                 MyIntelAccelerator.cpp \
                  MyIntelRing.cpp MyIntelGEMBuffer.cpp MyIntelGPUClient.cpp \
-                 MyIntelVCSCommand.cpp MyIntelVCSClient.cpp \
                  MyIntelEDIDParser.cpp
 SRC := $(wildcard $(ALL_CANDIDATES))
 OBJ := $(SRC:.cpp=.o)
